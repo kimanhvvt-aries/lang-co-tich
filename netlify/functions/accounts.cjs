@@ -9,7 +9,7 @@ exports.handler=async event=>{
   if(event.httpMethod!=='POST')return reply(405,{error:'POST required'});
   if(!getApps().length)initializeApp({credential:cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)),projectId:'lang-co-tich'});
   const auth=getAuth();let token;
-  try{token=await auth.verifyIdToken((event.headers.authorization||'').replace(/^Bearer /,''),true);}catch{return reply(401,{error:'Vui lòng đăng nhập lại.'});}
+  try{token=await auth.verifyIdToken((event.headers.authorization||'').replace(/^Bearer /,''),true);}catch(e){const code=String(e.code||'unknown');console.error('accounts verify:',code);if(['auth/id-token-expired','auth/id-token-revoked','auth/invalid-id-token','auth/argument-error','auth/user-disabled','auth/user-not-found'].includes(code))return reply(401,{error:'Phiên đăng nhập không hợp lệ ('+code+').'});return reply(503,{error:'Không xác thực được với Firebase ('+code+'). Kiểm tra quyền dịch vụ.'});}
   if(token.uid!==admin)return reply(403,{error:'Chỉ quản trị viên được tạo tài khoản.'});
   let b;try{b=JSON.parse(event.body||'{}');}catch{return reply(400,{error:'Dữ liệu không hợp lệ.'});}
   if(!b||b.action!=='create'||!['name','className','email'].every(k=>typeof b[k]==='string'))return reply(400,{error:'Dữ liệu không hợp lệ.'});
@@ -21,5 +21,5 @@ exports.handler=async event=>{
   try{await profile.create({name,className,stars:0,attempts:0,perfectBadge:false,createdAt:FieldValue.serverTimestamp()});written=true;await auth.updateUser(student.uid,{disabled:false});}
   catch(e){let clean=true;try{await auth.deleteUser(student.uid);}catch{clean=false;}if(written){try{await profile.delete();}catch{clean=false;}}return reply(500,{error:clean?'Không tạo được hồ sơ. Hãy thử lại.':'Tạo chưa hoàn tất. Kiểm tra Authentication và Firestore trước khi thử lại.'});}
   return reply(201,{uid:student.uid,email,password});
- }catch(e){return reply(500,{error:'Máy chủ chưa xử lí được. Kiểm tra cấu hình và quyền dịch vụ.'});}
+ }catch(e){console.error('accounts operation:',String(e.code||'unknown'));return reply(500,{error:'Máy chủ chưa xử lí được. Kiểm tra cấu hình và quyền dịch vụ.'});}
 };
