@@ -2,13 +2,13 @@ const {initializeApp,cert,getApps}=require('firebase-admin/app');
 const {getAuth}=require('firebase-admin/auth');
 const {getFirestore,FieldValue}=require('firebase-admin/firestore');
 const {randomInt}=require('node:crypto');
-const admin='nvV0Dlt7O5enDq8NDwOjfd6Rbrq1';
+const admin='uo27duJ7WpVC38JlLLv4xcholl13';
 const reply=(statusCode,data)=>({statusCode,headers:{'Content-Type':'application/json','Cache-Control':'no-store'},body:JSON.stringify(data)});
 function makePassword(){const letters='abcdefghjkmnpqrstuvwxyz', digits='23456789';return Array.from({length:4},()=>letters[randomInt(letters.length)]).join('')+Array.from({length:4},()=>digits[randomInt(digits.length)]).join('');}
 exports.handler=async event=>{
  try{
   if(event.httpMethod!=='POST')return reply(405,{error:'POST required'});
-  if(!getApps().length)initializeApp({credential:cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)),projectId:'lang-co-tich'});
+  if(!getApps().length)initializeApp({credential:cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)),projectId:'lang-co-tich-lop-2'});
   const auth=getAuth();let token;
   try{token=await auth.verifyIdToken((event.headers.authorization||'').replace(/^Bearer /,''),true);}catch(e){const code=String(e.code||'unknown');console.error('accounts verify:',code);if(['auth/id-token-expired','auth/id-token-revoked','auth/invalid-id-token','auth/argument-error','auth/user-disabled','auth/user-not-found'].includes(code))return reply(401,{error:'Phiên đăng nhập không hợp lệ ('+code+').'});return reply(503,{error:'Không xác thực được với Firebase ('+code+'). Kiểm tra quyền dịch vụ.'});}
   if(token.uid!==admin)return reply(403,{error:'Chỉ quản trị viên được tạo tài khoản.'});
