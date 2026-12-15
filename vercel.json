@@ -1,0 +1,14 @@
+{
+  "framework": null,
+  "outputDirectory": "public",
+  "rewrites": [
+    {
+      "source": "/.netlify/functions/game",
+      "destination": "/api/game"
+    },
+    {
+      "source": "/.netlify/functions/accounts",
+      "destination": "/api/accounts"
+    }
+  ]
+}

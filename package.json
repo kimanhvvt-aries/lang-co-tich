@@ -1,1 +1,8 @@
-{"private":true,"dependencies":{"firebase-admin":"^13.4.0"}}
+{
+  "name": "lang-co-tich",
+  "version": "5.0.0",
+  "private": true,
+  "dependencies": {
+    "firebase-admin": "^13.0.0"
+  }
+}
