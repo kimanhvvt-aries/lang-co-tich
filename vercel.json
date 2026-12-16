@@ -9,6 +9,10 @@
     {
       "source": "/.netlify/functions/accounts",
       "destination": "/api/accounts"
+    },
+    {
+      "source": "/.netlify/functions/learning",
+      "destination": "/api/learning"
     }
   ]
 }

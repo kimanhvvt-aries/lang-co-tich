@@ -1,0 +1,1 @@
+Bản thử nghiệm 5.2: cập nhật public/index.html, public/assets (6 ảnh), api/learning.js, netlify/functions/learning.cjs, vercel.json. Giữ nguyên các file khác. Không đổi Firebase. Kho học liệu chỉ quản trị, chưa kết nối trò chơi. Nhiệm vụ, chợ phiên vẫn là trang chờ. Thư viện đọc thử chưa lưu điểm. Kiểm thử bằng tài khoản giả lập trước khi dùng thật.
