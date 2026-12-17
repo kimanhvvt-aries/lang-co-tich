@@ -13,10 +13,10 @@ const topicInfo=(k)=>{const x=TOPICS[Number(k.substring(1))];if(!x)return null;c
 const safeInt=x=>Number.isSafeInteger(x)&&x>=0?x:0;
 const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=randomInt(i+1);[a[i],a[j]]=[a[j],a[i]]};return a};
 function sample(a,n){const bins=[...new Set(a.map(q=>q.topic))].map(t=>shuffle(a.filter(q=>q.topic===t)));let out=[];while(out.length<n&&bins.some(b=>b.length)){for(const b of shuffle(bins))if(b.length&&out.length<n)out.push(b.pop())}return out}
-function pick(config){
+function pick(config,autoOnly=false){
  if(!config||![M,V,X].includes(config.subject)||!['all',1,2,3].includes(config.level)||![10,20,30].includes(config.length)||typeof config.topic!=='string'||config.topic.length>160)throw Error('invalid');
  if(config.topic!=='all'&&(config.subject===X||!BANK.some(q=>q.subject===config.subject&&q.topic===config.topic)))throw Error('invalid');
- const a=BANK.filter(q=>(config.subject===X||q.subject===config.subject)&&(config.topic==='all'||q.topic===config.topic)&&(config.level==='all'||q.level===config.level)&&(config.subject!==X||q.kind!=='essay'));
+ const a=BANK.filter(q=>(config.subject===X||q.subject===config.subject)&&(config.topic==='all'||q.topic===config.topic)&&(config.level==='all'||q.level===config.level)&&(config.subject!==X||q.kind!=='essay')&&(!autoOnly||q.kind!=='essay'));
  const n=Math.min(a.length,config.length);if(!n)throw Error('empty');if(config.subject!==X)return shuffle(sample(a,n));
  const mn=Math.ceil(n/2),vn=n-mn,ma=a.filter(q=>q.subject===M),va=a.filter(q=>q.subject===V),gm=ma.filter(q=>/Hình học|Đo lường|Thời gian/.test(q.topic)),num=ma.filter(q=>!gm.includes(q)),g=Math.round(mn/4);
  const qs=[...sample(num,mn-g),...sample(gm,g),...sample(va,vn)];if(qs.length<n)qs.push(...sample(a.filter(q=>!qs.includes(q)),n-qs.length));return shuffle(qs);
@@ -35,6 +35,81 @@ function summaryOf(ids,answers){if(!Array.isArray(ids)||!Array.isArray(answers)|
 }
 function cleanStats(d){let topics=[];for(const [k,v] of Object.entries(d?.topics||{})){const inf=topicInfo(k);if(!inf)continue;const total=safeInt(v.total),correct=Math.min(total,safeInt(v.correct));if(total)topics.push({...inf,total,correct});}return {rounds:safeInt(d?.rounds),correct:safeInt(d?.correct),total:safeInt(d?.total),writing:safeInt(d?.writing),lastAt:safeInt(d?.lastAt),topics};}
 const fail=(res,status,error)=>res.status(status).json({error});
+const TASKS='weeklyTasks57', DONE='taskDone57';
+const safeTaskId=(x)=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
+const vietnamDay=t=>new Date(t+7*3600000).toISOString().slice(0,10);
+function dayTime(s){
+ if(typeof s!=='string'||!/^20[2-9][0-9]-\d{2}-\d{2}$/.test(s))throw Error('task_date');
+ const d=Date.parse(s+'T00:00:00+07:00');if(!Number.isFinite(d)||vietnamDay(d)!==s)throw Error('task_date');return d;
+}
+function taskPublic(id,t){return {id,title:t.title,note:t.note||'',config:t.config,startAt:t.startAt,dueAt:t.dueAt,createdAt:t.createdAt,archived:!!t.archived,recipientCount:Array.isArray(t.recipientUids)?t.recipientUids.length:0,targetLabel:t.targetLabel||''};}
+function studentsFrom(snap){return snap.docs.filter(d=>d.id!==ADMIN).map(d=>{const p=d.data();return {uid:d.id,name:String(p.name||'Chưa đặt tên').slice(0,100),className:String(p.className||'Chưa có lớp').slice(0,40)};});}
+function donePublic(d){return d?{score:safeInt(d.score),total:safeInt(d.total),at:safeInt(d.at),late:!!d.late}:null}
+function taskState(t,completion,now){if(completion)return completion.late?'lateDone':'done';if(t.archived)return 'archived';if(now<t.startAt)return 'scheduled';return now>t.dueAt?'overdue':'open';}
+function taskError(res,e){const codes={task_date:[400,'Ngày giao hoặc hạn nộp không hợp lệ.'],task_config:[400,'Chủ đề hoặc số câu không phù hợp. Nhiệm vụ chỉ sử dụng câu chấm tự động.'],task_target:[400,'Chưa chọn học sinh hợp lệ (tối đa 250 em mỗi nhiệm vụ).'],task_notfound:[404,'Nhiệm vụ không còn tồn tại.'],task_forbidden:[403,'Em không được giao nhiệm vụ này.'],task_wait:[400,'Nhiệm vụ chưa đến ngày mở.'],task_closed:[400,'Nhiệm vụ đã được đóng.'],task_done:[409,'Em đã hoàn thành nhiệm vụ này.'],task_limit:[400,'Nhập tiêu đề và nội dung hợp lệ.']};if(codes[e.message]){const [status,msg]=codes[e.message];return fail(res,status,msg)}return null;}
+async function taskAdminAction(db,body,res){
+ const tasks=db.collection(TASKS);
+ if(body.action==='taskAdmin'){
+  const [ts,ps]=await Promise.all([tasks.get(),db.collection('users').get()]);
+  return res.status(200).json({tasks:ts.docs.map(d=>taskPublic(d.id,d.data())).sort((a,b)=>b.createdAt-a.createdAt),students:studentsFrom(ps)});
+ }
+ if(body.action==='taskCreate'){
+  if(!safeTaskId(body.requestId)||typeof body.title!=='string'||!(body.title.trim())||body.title.trim().length>100||typeof body.note!=='string'||body.note.length>500)throw Error('task_limit');
+  const title=body.title.trim(),note=body.note.trim(),c=body.config;
+  let qs;try{if(!c||!['all',1,2].includes(c.level))throw Error();qs=pick(c,true);if(qs.length!==c.length)throw Error();}catch{throw Error('task_config')}
+  const config={subject:c.subject,topic:c.topic,level:c.level,length:c.length};
+  const startAt=dayTime(body.startDate),dueAt=dayTime(body.dueDate)+86400000-1,now=Date.now();
+  if(startAt<dayTime(vietnamDay(now))||dueAt<startAt||dueAt-startAt>181*86400000||startAt-now>365*86400000)throw Error('task_date');
+  const ref=tasks.doc(body.requestId);const already=await ref.get();if(already.exists)return res.status(200).json({id:ref.id,created:false});
+  const ps=studentsFrom(await db.collection('users').get());let selected,targetLabel;
+  if(body.targetMode==='class'){
+   if(typeof body.className!=='string'||!body.className.trim()||body.className==='Chưa có lớp')throw Error('task_target');
+   selected=ps.filter(p=>p.className===body.className);targetLabel='Lớp '+body.className;
+  }else if(body.targetMode==='individual'){
+   if(!Array.isArray(body.uids)||body.uids.length<1||body.uids.length>250||body.uids.some(x=>typeof x!=='string')||new Set(body.uids).size!==body.uids.length)throw Error('task_target');
+   const set=new Set(body.uids);selected=ps.filter(p=>set.has(p.uid));if(selected.length!==set.size)throw Error('task_target');targetLabel=selected.length+' học sinh được chọn';
+  }else throw Error('task_target');
+  if(!selected.length||selected.length>250)throw Error('task_target');
+  const created=await db.runTransaction(async tx=>{const snap=await tx.get(ref);if(snap.exists)return false;
+    tx.set(ref,{title,note,config,startAt,dueAt,createdAt:now,archived:false,targetLabel,recipientUids:selected.map(p=>p.uid)});return true;});
+  return res.status(200).json({id:ref.id,created});
+ }
+ if(!safeTaskId(body.id))throw Error('task_notfound');const ref=tasks.doc(body.id);const snap=await ref.get();if(!snap.exists)throw Error('task_notfound');const t=snap.data();
+ if(body.action==='taskArchive'){
+  if(typeof body.archived!=='boolean')throw Error('invalid');await ref.set({archived:body.archived},{merge:true});return res.status(200).json({ok:true});
+ }
+ if(body.action==='taskProgress'){
+  const [ps,sub]=await Promise.all([db.collection('users').get(),ref.collection('submissions').get()]);
+  const profiles=new Map(studentsFrom(ps).map(p=>[p.uid,p])),done=new Map(sub.docs.map(d=>[d.id,donePublic(d.data())])),now=Date.now();
+  const rows=t.recipientUids.map(uid=>{const p=profiles.get(uid)||{uid,name:'Hồ sơ không còn',className:'—'},completion=done.get(uid)||null;return {...p,completion,status:taskState(t,completion,now)};});
+  return res.status(200).json({task:taskPublic(ref.id,t),rows});
+ }
+ return fail(res,400,'Thao tác nhiệm vụ không hợp lệ.');
+}
+async function taskStudentAction(db,uid,active,body,res){
+ const tasks=db.collection(TASKS),completed=db.collection(DONE).doc(uid).collection('tasks');
+ if(body.action==='taskList'){
+  const [ts,ds]=await Promise.all([tasks.where('recipientUids','array-contains',uid).get(),completed.get()]);
+  const done=new Map(ds.docs.map(d=>[d.id,donePublic(d.data())])),now=Date.now();
+  return res.status(200).json({tasks:ts.docs.map(d=>{let t=d.data(),completion=done.get(d.id)||null;return {...taskPublic(d.id,t),completion,status:taskState(t,completion,now)};}).filter(t=>!t.archived||t.completion).sort((a,b)=>b.createdAt-a.createdAt)});
+ }
+ if(body.action==='taskStart'){
+  if(!safeTaskId(body.id))throw Error('task_notfound');
+  const taskRef=tasks.doc(body.id),doneRef=completed.doc(body.id);
+  const result=await db.runTransaction(async tx=>{
+   const [ts,ds]=await Promise.all([tx.get(taskRef),tx.get(doneRef)]);
+   if(!ts.exists)throw Error('task_notfound');const t=ts.data();
+   if(!t.recipientUids.includes(uid))throw Error('task_forbidden');if(ds.exists)throw Error('task_done');
+   if(t.archived)throw Error('task_closed');const now=Date.now();if(now<t.startAt)throw Error('task_wait');
+   const qs=pick(t.config,true);if(qs.length!==t.config.length)throw Error('task_config');const id=randomUUID(),ids=qs.map(q=>q.id);
+   tx.set(active,{id,ids,version:VERSION,subject:t.config.subject,topic:t.config.topic,created:now,done:false,taskId:body.id,taskDueAt:t.dueAt});
+   return {id,ids,version:VERSION,task:taskPublic(taskRef.id,t)};
+  });
+  return res.status(200).json(result);
+ }
+ return fail(res,400,'Thao tác nhiệm vụ không hợp lệ.');
+}
+
 async function handler(req,res){
  res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json');
  if(req.method!=='POST')return fail(res,405,'Chỉ chấp nhận POST.');
@@ -44,6 +119,7 @@ async function handler(req,res){
   if(!getApps().length)initializeApp({credential:cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)),projectId:PROJECT});
   let token;try{token=await getAuth().verifyIdToken(req.headers.authorization.slice(7),true);}catch{return fail(res,401,'Phiên đăng nhập hết hạn. Hãy đăng nhập lại.');}
   const uid=token.uid,db=getFirestore();
+  if(['taskAdmin','taskCreate','taskArchive','taskProgress'].includes(body.action)){if(uid!==ADMIN)return fail(res,403,'Chỉ giáo viên được quản lý nhiệm vụ.');return await taskAdminAction(db,body,res);}
   if(body.action==='admin'){
    if(uid!==ADMIN)return fail(res,403,'Chỉ giáo viên quản trị được xem báo cáo.');
    const [profiles,stats]=await Promise.all([db.collection('users').get(),db.collection('reviewStats56').get()]);
@@ -53,6 +129,7 @@ async function handler(req,res){
   if(uid===ADMIN)return fail(res,403,'Hãy sử dụng tài khoản học sinh để lưu lượt ôn.');
   const profile=await db.collection('users').doc(uid).get();if(!profile.exists)return fail(res,403,'Chưa có hồ sơ học sinh.');
   const active=db.collection('reviewSessions56').doc(uid),stats=db.collection('reviewStats56').doc(uid);
+  if(['taskList','taskStart'].includes(body.action))return await taskStudentAction(db,uid,active,body,res);
   if(body.action==='stats'){const snap=await stats.get();return res.status(200).json(cleanStats(snap.data()));}
   if(body.action==='start'){
    const qs=pick(body.config),id=randomUUID(),now=Date.now(),ids=qs.map(q=>q.id);
@@ -65,13 +142,24 @@ async function handler(req,res){
    if(s.done)return s.result;
    if(Date.now()-s.created>7200000)throw Error('expired');
    const sum=summaryOf(s.ids,body.answers),ss=await tx.get(stats),prev=ss.data()||{},topics={...prev.topics};
+   let doneRef=null,submissionRef=null,taskCompletion=null;
+   if(s.taskId){
+    if(!safeTaskId(s.taskId))throw Error('invalid');
+    const tref=db.collection(TASKS).doc(s.taskId),dr=db.collection(DONE).doc(uid).collection('tasks').doc(s.taskId),sr=tref.collection('submissions').doc(uid);
+    const [ts,ds,sub]=await Promise.all([tx.get(tref),tx.get(dr),tx.get(sr)]);
+    if(!ts.exists)throw Error('task_notfound');const t=ts.data();
+    if(!t.recipientUids.includes(uid))throw Error('task_forbidden');
+    if(!ds.exists&&!sub.exists){const at=Date.now();taskCompletion={score:sum.score,total:sum.total,at,late:at>t.dueAt};doneRef=dr;submissionRef=sr;}
+    else throw Error('task_done');
+   }
    for(const [k,v] of Object.entries(sum.topics)){const p=topics[k]||{};topics[k]={correct:safeInt(p.correct)+v.correct,total:safeInt(p.total)+v.total};}
-   const now=Date.now(),result={score:sum.score,total:sum.total,writing:sum.writing,subject:s.subject,topic:s.topic,at:now};
+   const now=Date.now(),result={score:sum.score,total:sum.total,writing:sum.writing,subject:s.subject,topic:s.topic,at:now,...(taskCompletion?{taskId:s.taskId,taskCompletion}: {})};
    tx.set(stats,{rounds:safeInt(prev.rounds)+1,correct:safeInt(prev.correct)+sum.score,total:safeInt(prev.total)+sum.total,writing:safeInt(prev.writing)+sum.writing,lastAt:now,topics},{merge:true});
    tx.set(stats.collection('attempts').doc(s.id),{...result,topics:sum.topics,createdAt:FieldValue.serverTimestamp()});
+   if(taskCompletion){tx.set(doneRef,taskCompletion);tx.set(submissionRef,taskCompletion);}
    tx.update(active,{done:true,result});return result;
   });
   return res.status(200).json(result);
- }catch(e){if(['invalid','empty','expired','bank_changed'].includes(e.message))return fail(res,400,e.message==='expired'?'Lượt ôn đã hết hạn hoặc được thay thế.':e.message==='empty'?'Không có câu hỏi phù hợp.':'Dữ liệu câu trả lời không hợp lệ.');console.error('review56:',String(e.code||e.name||'unknown'));return fail(res,500,'Chưa lưu được kết quả. Hãy thử lại.');}
+ }catch(e){const te=taskError(res,e);if(te)return te;if(['invalid','empty','expired','bank_changed'].includes(e.message))return fail(res,400,e.message==='expired'?'Lượt ôn đã hết hạn hoặc được thay thế.':e.message==='empty'?'Không có câu hỏi phù hợp.':'Dữ liệu câu trả lời không hợp lệ.');console.error('review56:',String(e.code||e.name||'unknown'));return fail(res,500,'Chưa lưu được kết quả. Hãy thử lại.');}
 }
 module.exports=handler;
