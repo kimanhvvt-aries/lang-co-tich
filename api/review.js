@@ -157,7 +157,152 @@ async function shopStudent58(db,uid,body,res){
  return res.status(200).json(r);
 }
 
+// Hội làng trực tuyến: room documents are only accessed by this authenticated API.
+// Existing review bank grading and identifiers are reused; team scores are independent.
+const ARENA61='festivalRooms61', ARENA_TTL=2*60*60*1000, ARENA_GRACE=1500;
+const ARENA_ACTIONS=['arenaCreate','arenaInspect','arenaJoin','arenaState','arenaLeave','arenaKick','arenaStart','arenaSubmit','arenaNext','arenaClose'];
+const arenaError=(code)=>{throw Error('arena_'+code)};
+function arenaQuestions(b){
+ if(b.source==='custom'){
+  if(typeof b.custom!=='string'||b.custom.length>16000)arenaError('questions');
+  const lines=b.custom.split(/\r?\n/).filter(x=>x.trim());if(lines.length<1||lines.length>20)arenaError('questions');
+  return lines.map((line,i)=>{
+   const [prompt,answer,...wrong]=line.split('|').map(x=>x.trim()),opts=[answer,...wrong];
+   if(!prompt||prompt.length>500||opts.length<2||opts.length>5||opts.some(x=>!x||x.length>180)||new Set(opts).size!==opts.length)arenaError('questions');
+   return {id:'custom'+i,kind:'single',prompt,answer,options:shuffle(opts),explanation:'Đáp án: '+answer};
+  });
+ }
+ const {semester,subject,topic,level,length}=b.config||{};
+ if(![1,2].includes(semester)||![M,V,X].includes(subject)||typeof topic!=='string'||topic.length>160||!['all',1,2,3].includes(level)||![5,10,15,20].includes(length))arenaError('questions');
+ const pool=BANK.filter(q=>q.semester===semester&&q.kind!=='essay'&&(subject===X||q.subject===subject)&&(topic==='all'||q.topic===topic)&&(level==='all'||q.level===level));
+ if(pool.length<length)arenaError('questions');
+ let qs;if(subject===X){const n=Math.ceil(length/2),ma=pool.filter(q=>q.subject===M),va=pool.filter(q=>q.subject===V);qs=[...sample(ma,n),...sample(va,length-n)];if(qs.length<length)qs.push(...sample(pool.filter(q=>!qs.includes(q)),length-qs.length));}else qs=sample(pool,length);
+ return shuffle(qs).map(q=>({...q,...(q.options?{options:shuffle(q.options)}:{}),...(['pairs','classify'].includes(q.kind)?{roomOptions:shuffle([...new Set(q.answer.map(x=>x[1]))])}:{})}));
+}
+function arenaPublicQuestion(q){
+ const out={kind:q.kind,prompt:q.prompt};
+ if(q.visual)out.visual=q.visual;
+ if(q.options)out.options=q.options;
+ if(q.roomOptions){out.left=q.answer.map(p=>p[0]);out.options=q.roomOptions;}
+ return out;
+}
+function arenaPublic(r,uid,now=Date.now(),inspect=false){
+ const host=r.host===uid,own=r.teams.findIndex(t=>t.uid===uid);
+ const reveal=['reveal','finished'].includes(r.phase);
+ const out={code:r.code,roomId:r.roomId,rev:r.rev,host,own,game:r.game,phase:r.phase,round:r.round,total:r.questions.length,seconds:r.seconds,startAt:r.startAt,deadline:r.deadline,serverNow:now,teams:r.teams.map((t,i)=>({name:t.name,joined:!!t.uid,correct:t.correct,bonus:t.bonus,time:t.time,submitted:!!r.submissions[i]}))};
+ if(inspect&&!host&&own<0)return {code:r.code,roomId:r.roomId,rev:r.rev,phase:r.phase,host:false,own:-1,game:r.game,teams:out.teams.map(t=>({name:t.name,joined:t.joined})),serverNow:now};
+ if(r.phase==='question'||reveal)out.question=arenaPublicQuestion(r.questions[r.round]);
+ if(reveal){out.answer=r.questions[r.round].answer;out.explanation=r.questions[r.round].explanation;out.results=r.lastResults;}
+ return out;
+}
+function arenaFinalize(r){
+ const ranking=r.submissions.map((x,i)=>({x,i})).filter(({x})=>x?.ok).sort((a,b)=>a.x.bucket-b.x.bucket);
+ const result=r.teams.map((t,i)=>{
+  const a=r.submissions[i],ok=!!a?.ok,rank=ok?ranking.filter(z=>z.x.bucket<a.bucket).length:3;
+  const bonus=ok?Math.max(0,3-rank):0;
+  if(ok){t.correct++;t.bonus+=bonus;t.time+=a.bucket*250;}
+  return {ok,answered:!!a,elapsed:a?a.elapsed:null,bonus,answer:a?a.answer:null};
+ });
+ r.lastResults=result;r.phase='reveal';r.rev++;
+}
+function arenaBegin(r,now){
+ r.phase='question';r.startAt=now+5000;r.deadline=r.startAt+r.seconds*1000;r.submissions=r.teams.map(()=>null);r.lastResults=[];r.rev++;
+}
+async function arenaAction(db,uid,b,res,receivedAt){
+ try{
+  const action=b.action,isAdmin=uid===ADMIN,now=Date.now();
+  if(!ARENA_ACTIONS.includes(action))arenaError('invalid');
+  if(action==='arenaCreate'){
+   if(!isAdmin)arenaError('forbidden');
+   if(!['tug','boat','pig'].includes(b.game)||![15,30,45,60,90].includes(b.seconds)||!Array.isArray(b.names)||b.names.length<2||b.names.length>4||b.names.some(x=>typeof x!=='string'||!x.trim()||x.trim().length>30)||new Set(b.names.map(x=>x.trim().toLocaleLowerCase('vi'))).size!==b.names.length)arenaError('invalid');
+   const questions=arenaQuestions(b),roomId=randomUUID();
+   for(let n=0;n<8;n++){
+    const code=String(randomInt(100000,1000000)),ref=db.collection(ARENA61).doc(code);
+    const room=await db.runTransaction(async tx=>{
+     const s=await tx.get(ref);if(s.exists&&s.data().expiresAt>now)return null;
+     const r={roomId,code,host:uid,game:b.game,seconds:b.seconds,teams:b.names.map(name=>({name:name.trim(),uid:null,correct:0,bonus:0,time:0})),questions,round:0,phase:'lobby',rev:1,createdAt:now,expiresAt:now+ARENA_TTL,startAt:0,deadline:0,submissions:b.names.map(()=>null),lastResults:[]};
+     tx.set(ref,r);return r;
+    });
+    if(room)return res.status(200).json(arenaPublic(room,uid));
+   }
+   arenaError('busy');
+  }
+  if(typeof b.code!=='string'||!/^\d{6}$/.test(b.code))arenaError('code');
+  const ref=db.collection(ARENA61).doc(b.code);
+  const check=r=>{
+   if(!r||r.expiresAt<=Date.now())arenaError('expired');
+   if(action!=='arenaInspect'&&b.roomId!==r.roomId)arenaError('expired');
+   const host=r.host===uid,own=r.teams.findIndex(t=>t.uid===uid);
+   if(!host&&own<0&&!['arenaInspect','arenaJoin'].includes(action))arenaError('forbidden');
+   return {host,own};
+  };
+  if(action==='arenaInspect'){
+   // Only logged-in roster students may discover a room. No participant identity or answer leaks.
+   if(!isAdmin&&!(await db.collection('users').doc(uid).get()).exists)arenaError('forbidden');
+   const r=(await ref.get()).data();check(r);return res.status(200).json(arenaPublic(r,uid,Date.now(),true));
+  }
+  if(action==='arenaJoin'){
+   if(isAdmin||!(await db.collection('users').doc(uid).get()).exists)arenaError('forbidden');
+  }
+  // A state poll normally reads just the room. The transaction is only needed at the deadline.
+  if(action==='arenaState'){
+   const r=(await ref.get()).data();check(r);
+   if(r.phase!=='question'||Date.now()<r.deadline+ARENA_GRACE)return res.status(200).json(arenaPublic(r,uid));
+  }
+  const room=await db.runTransaction(async tx=>{
+   const r=(await tx.get(ref)).data(),{host,own}=check(r);let changed=false;
+   if(action==='arenaJoin'){
+    if(own>=0)return r;
+    if(r.phase!=='lobby')arenaError('started');
+    if(!Number.isInteger(b.team)||b.team<0||b.team>=r.teams.length)arenaError('invalid');
+    if(r.teams[b.team].uid)arenaError('occupied');
+    r.teams[b.team].uid=uid;changed=true;
+   }else if(action==='arenaLeave'){
+    if(host||r.phase!=='lobby')arenaError('started');
+    r.teams[own].uid=null;changed=true;
+   }else if(action==='arenaKick'){
+    if(!host)arenaError('forbidden');
+    if(r.phase!=='lobby'||!Number.isInteger(b.team)||b.team<0||b.team>=r.teams.length)arenaError('invalid');
+    r.teams[b.team].uid=null;changed=true;
+   }else if(action==='arenaStart'){
+    if(!host)arenaError('forbidden');
+    if(r.phase!=='lobby'||!r.teams.every(t=>t.uid))arenaError('notready');
+    arenaBegin(r,Date.now());changed=true;
+   }else if(action==='arenaSubmit'){
+    if(host||!Number.isInteger(b.round))arenaError('forbidden');
+    if(b.round!==r.round)arenaError('late');
+    if(r.submissions[own])return r; // idempotent: a repeat never changes an accepted answer
+    if(r.phase!=='question'||receivedAt<r.startAt||receivedAt>r.deadline)arenaError('late');
+    let ok;try{ok=grade(r.questions[r.round],b.answer)}catch{arenaError('answer')}
+    const elapsed=Math.max(0,receivedAt-r.startAt);
+    r.submissions[own]={ok,elapsed,bucket:Math.floor(elapsed/250),answer:b.answer};
+    if(r.submissions.every(Boolean))arenaFinalize(r);
+    changed=true;
+   }else if(action==='arenaState'){
+    if(r.phase==='question'&&Date.now()>=r.deadline+ARENA_GRACE){arenaFinalize(r);changed=true;}
+   }else if(action==='arenaNext'){
+    if(!host)arenaError('forbidden');
+    if(r.phase!=='reveal'||b.round!==r.round)arenaError('invalid');
+    if(r.round+1>=r.questions.length){r.phase='finished';}else{r.round++;arenaBegin(r,Date.now());}
+    changed=true;
+   }else if(action==='arenaClose'){
+    if(!host)arenaError('forbidden');
+    r.phase='closed';changed=true;
+   }else arenaError('invalid');
+   if(changed){r.rev++;tx.set(ref,r);}
+   return r;
+  });
+  return res.status(200).json(arenaPublic(room,uid));
+ }catch(e){
+  const msgs={invalid:'Thiết lập hoặc thao tác không hợp lệ.',questions:'Không đủ câu hỏi phù hợp hoặc dòng câu hỏi tự nhập chưa đúng.',code:'Nhập mã phòng 6 chữ số.',expired:'Không tìm thấy phòng hoặc phòng đã hết hạn. Hãy nhập lại mã.',forbidden:'Tài khoản chưa có quyền tham gia phòng này.',started:'Trận đấu đã bắt đầu hoặc kết thúc.',occupied:'Đội này đã có người tham gia. Hãy chọn đội khác.',notready:'Cần đủ các đội tham gia trước khi bắt đầu.',late:'Chưa đến giờ hoặc câu hỏi đã hết thời gian.',answer:'Hãy hoàn thành câu trả lời hợp lệ.',busy:'Chưa tạo được mã phòng, thử lại nhé.'};
+  const key=String(e.message||'').replace(/^arena_/,'');
+  if(Object.hasOwn(msgs,key))return fail(res,key==='forbidden'?403:key==='expired'?404:400,msgs[key]);
+  console.error('arena61:',String(e.code||e.name||'unknown'));return fail(res,500,'Chưa kết nối được phòng đấu. Hãy thử lại.');
+ }
+}
+
 async function handler(req,res){
+ const receivedAt=Date.now();
  res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json');
  if(req.method!=='POST')return fail(res,405,'Chỉ chấp nhận POST.');
  let body;try{body=typeof req.body==='string'?JSON.parse(req.body):req.body;if(!body||typeof body!=='object'||JSON.stringify(body).length>60000)throw Error();}catch{return fail(res,400,'Dữ liệu không hợp lệ.');}
@@ -166,6 +311,7 @@ async function handler(req,res){
   if(!getApps().length)initializeApp({credential:cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)),projectId:PROJECT});
   let token;try{token=await getAuth().verifyIdToken(req.headers.authorization.slice(7),true);}catch{return fail(res,401,'Phiên đăng nhập hết hạn. Hãy đăng nhập lại.');}
   const uid=token.uid,db=getFirestore();
+  if(typeof body.action==='string'&&body.action.startsWith('arena'))return await arenaAction(db,uid,body,res,receivedAt);
   if(body.action==='shopAdmin'){if(uid!==ADMIN)return fail(res,403,'Chỉ giáo viên được xem sổ đổi quà.');return await shopAdmin58(db,res);}
   if(['taskAdmin','taskCreate','taskArchive','taskProgress'].includes(body.action)){if(uid!==ADMIN)return fail(res,403,'Chỉ giáo viên được quản lý nhiệm vụ.');return await taskAdminAction(db,body,res);}
   if(body.action==='admin'){
