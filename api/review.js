@@ -196,10 +196,11 @@ function arenaPublic(r,uid,now=Date.now(),inspect=false){
  return out;
 }
 function arenaFinalize(r){
+ const maxBonus=Math.max(3,r.teams.length-1);
  const ranking=r.submissions.map((x,i)=>({x,i})).filter(({x})=>x?.ok).sort((a,b)=>a.x.bucket-b.x.bucket);
  const result=r.teams.map((t,i)=>{
-  const a=r.submissions[i],ok=!!a?.ok,rank=ok?ranking.filter(z=>z.x.bucket<a.bucket).length:3;
-  const bonus=ok?Math.max(0,3-rank):0;
+  const a=r.submissions[i],ok=!!a?.ok,rank=ok?ranking.filter(z=>z.x.bucket<a.bucket).length:maxBonus;
+  const bonus=ok?Math.max(0,maxBonus-rank):0;
   if(ok){t.correct++;t.bonus+=bonus;t.time+=a.bucket*250;}
   return {ok,answered:!!a,elapsed:a?a.elapsed:null,bonus,answer:a?a.answer:null};
  });
@@ -214,7 +215,7 @@ async function arenaAction(db,uid,b,res,receivedAt){
   if(!ARENA_ACTIONS.includes(action))arenaError('invalid');
   if(action==='arenaCreate'){
    if(!isAdmin)arenaError('forbidden');
-   if(!['tug','boat','pig'].includes(b.game)||![15,30,45,60,90].includes(b.seconds)||!Array.isArray(b.names)||b.names.length<2||b.names.length>4||b.names.some(x=>typeof x!=='string'||!x.trim()||x.trim().length>30)||new Set(b.names.map(x=>x.trim().toLocaleLowerCase('vi'))).size!==b.names.length)arenaError('invalid');
+   if(!['tug','boat','pig','treasure','tower','river'].includes(b.game)||![15,30,45,60,90].includes(b.seconds)||!Array.isArray(b.names)||b.names.length<2||b.names.length>6||b.names.some(x=>typeof x!=='string'||!x.trim()||x.trim().length>30)||new Set(b.names.map(x=>x.trim().toLocaleLowerCase('vi'))).size!==b.names.length)arenaError('invalid');
    const questions=arenaQuestions(b),roomId=randomUUID();
    for(let n=0;n<8;n++){
     const code=String(randomInt(100000,1000000)),ref=db.collection(ARENA61).doc(code);
@@ -301,6 +302,16 @@ async function arenaAction(db,uid,b,res,receivedAt){
  }
 }
 
+// Only current, gradeable question IDs are stored; existing progress fields are preserved.
+function mistakeIds62(value){
+ if(!Array.isArray(value))return [];
+ return [...new Set(value)].filter(id=>typeof id==='string'&&BY_ID.has(id)&&BY_ID.get(id).kind!=='essay');
+}
+function updateMistakes62(previous,ids,answers,version){
+ const pending=new Set(mistakeIds62(previous));
+ ids.forEach((id,i)=>{const q=BY_ID.get(id),ok=grade(q,answers[i],version);if(ok===null)return;pending.delete(id);if(!ok)pending.add(id);});
+ const ordered=[...pending];return [1,2].flatMap(term=>ordered.filter(id=>BY_ID.get(id).semester===term).slice(-200));
+}
 async function handler(req,res){
  const receivedAt=Date.now();
  res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json');
@@ -326,6 +337,17 @@ async function handler(req,res){
   if(['shopInfo','shopBuy'].includes(body.action))return await shopStudent58(db,uid,body,res);
   if(['taskList','taskStart'].includes(body.action))return await taskStudentAction(db,uid,active,body,res);
   if(body.action==='stats'){const snap=await stats.get();return res.status(200).json(cleanStats(snap.data()));}
+  if(body.action==='mistakeList'){
+   const ids=mistakeIds62((await stats.get()).data()?.mistakes62);
+   return res.status(200).json({counts:{1:ids.filter(id=>BY_ID.get(id).semester===1).length,2:ids.filter(id=>BY_ID.get(id).semester===2).length}});
+  }
+  if(body.action==='mistakeStart'){
+   if(![1,2].includes(body.semester))throw Error('invalid');
+   const ids=mistakeIds62((await stats.get()).data()?.mistakes62).filter(id=>BY_ID.get(id).semester===body.semester).slice(0,10);
+   if(!ids.length)throw Error('empty');
+   const id=randomUUID();await active.set({id,ids,version:VERSION,semester:body.semester,subject:X,topic:'all',created:Date.now(),done:false,mistake:true});
+   return res.status(200).json({id,ids,version:VERSION});
+  }
   if(body.action==='start'){
    const qs=pick(body.config),id=randomUUID(),now=Date.now(),ids=qs.map(q=>q.id);
    await active.set({id,ids,version:VERSION,semester:body.config.semester??1,subject:body.config.subject,topic:body.config.topic,created:now,done:false});
@@ -349,7 +371,7 @@ async function handler(req,res){
    }
    for(const [k,v] of Object.entries(sum.topics)){const p=topics[k]||{};topics[k]={correct:safeInt(p.correct)+v.correct,total:safeInt(p.total)+v.total};}
    const now=Date.now(),result={score:sum.score,total:sum.total,writing:sum.writing,subject:s.subject,semester:s.semester??1,topic:s.topic,at:now,...(taskCompletion?{taskId:s.taskId,taskCompletion}: {})};
-   tx.set(stats,{rounds:safeInt(prev.rounds)+1,correct:safeInt(prev.correct)+sum.score,total:safeInt(prev.total)+sum.total,writing:safeInt(prev.writing)+sum.writing,lastAt:now,topics},{merge:true});
+   tx.set(stats,{rounds:safeInt(prev.rounds)+1,correct:safeInt(prev.correct)+sum.score,total:safeInt(prev.total)+sum.total,writing:safeInt(prev.writing)+sum.writing,lastAt:now,topics,mistakes62:updateMistakes62(prev.mistakes62,s.ids,body.answers,s.version)},{merge:true});
    tx.set(stats.collection('attempts').doc(s.id),{...result,topics:sum.topics,createdAt:FieldValue.serverTimestamp()});
    if(taskCompletion){tx.set(doneRef,taskCompletion);tx.set(submissionRef,taskCompletion);}
    tx.update(active,{done:true,result});return result;
