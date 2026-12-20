@@ -127,7 +127,13 @@ const SHOP58=[
  {id:'books',name:'Chồng sách sắc màu',cost:30,icon:'📚',description:'Thêm sách cho kệ tri thức.',slot:'shelf'},
  {id:'mat',name:'Thảm ấm áp',cost:25,icon:'🧶',description:'Một chiếc thảm mềm màu tươi.',slot:'carpet'},
  {id:'cat',name:'Mèo Mướp',cost:45,icon:'🐈',description:'Bạn mèo nhỏ ở cạnh em.',slot:'pet'},
- {id:'dog',name:'Cún Bông',cost:45,icon:'🐕',description:'Bạn cún vui vẻ giữ nhà.',slot:'pet'}
+ {id:'dog',name:'Cún Bông',cost:45,icon:'🐕',description:'Bạn cún vui vẻ giữ nhà.',slot:'pet'},
+ {id:'desk',name:'Bàn học gỗ',cost:30,icon:'🪑',description:'Góc học tập xinh xắn.',slot:'desk'},
+ {id:'bed',name:'Giường nhỏ',cost:40,icon:'🛏️',description:'Giường ấm áp cho căn nhà.',slot:'bed'},
+ {id:'bookcase',name:'Tủ sách làng',cost:50,icon:'📚',description:'Tủ sách cho căn phòng.',slot:'bookcase'},
+ {id:'egg',name:'Trứng bí mật',cost:30,icon:'🥚',description:'Hoàn thành một lượt ôn sau khi đổi để ấp trứng, chọn nhận một bạn mèo hoặc cún.',slot:'pet'},
+ {id:'ribbon',name:'Nơ xinh',cost:10,icon:'🎀',description:'Phụ kiện cho thú cưng.',slot:'accessory'},
+ {id:'bell',name:'Chuông vàng',cost:15,icon:'🔔',description:'Phụ kiện cho thú cưng.',slot:'accessory'}
 ];
 const shopItem=id=>SHOP58.find(x=>x.id===id);
 function shopData(profile,stats,wallet){
@@ -323,7 +329,20 @@ function updateMistakes62(previous,ids,answers,version){
 // All balances, ownership, learning progress and unlocks come from server records.
 const HOME63='studentHomes63';
 const AVATARS63=['quynh','tam','tiem','sanh','giong','son'];
-const SLOTS63=['plant','wall','shelf','carpet','pet'];
+const LEGACY_SLOTS63=['plant','wall','shelf','carpet','pet'];
+const SLOTS63=[...LEGACY_SLOTS63,'desk','bed','bookcase'];
+const POS631={plant:[14,84,8,83,68,96],wall:[78,44,12,88,27,58],shelf:[85,60,12,88,36,70],carpet:[50,93,18,82,75,97],pet:[72,88,9,91,70,96],desk:[19,89,14,86,73,96],bed:[81,90,15,85,73,96],bookcase:[13,72,10,90,58,84]};
+function position631(slot,value){const [x,y,x0,x1,y0,y1]=POS631[slot];return Array.isArray(value)&&value.length===2&&value.every(Number.isInteger)?[Math.min(x1,Math.max(x0,value[0])),Math.min(y1,Math.max(y0,value[1]))]:[x,y];}
+function pets631(shop,stats,home,now=Date.now()){
+ const owned=new Set(shop.owned.map(p=>p.id)),day=vietnamDay(now),out={};
+ for(const source of ['cat','dog','egg']){
+  if(!owned.has(source))continue;
+  const raw=home?.pets631?.[source]||{},kind=source==='egg'?(['cat','dog'].includes(raw.kind)?raw.kind:''):source;
+  const item=shop.owned.find(p=>p.id===source),ready=source==='egg'&&!kind&&safeInt(stats?.lastGraded631)>0&&safeInt(stats?.lastGraded631)>=(item?.at||0);
+  const name=typeof raw.name==='string'&&raw.name.trim()?raw.name.trim().slice(0,24):kind==='cat'?'Mèo Mướp':kind==='dog'?'Cún Bông':'Trứng bí mật';
+  out[source]={kind,name,hatchReady:ready,fedToday:raw.fedDay===day,playedToday:raw.playedDay===day,friendship:safeInt(raw.friendship),accessory:['ribbon','bell'].includes(raw.accessory)&&owned.has(raw.accessory)?raw.accessory:''};
+ }return out;
+}
 const HOME_LEVELS63=[{name:'Mái nhà tre',at:0},{name:'Nhà mái ngói',at:30},{name:'Nhà vườn cổ tích',at:100},{name:'Nhà tri thức',at:250}];
 function slot63(id){return shopItem(id)?.slot||({lotus:'plant',lantern:'wall',bamboo:'shelf',boat:'shelf',scroll:'shelf',crown:'shelf'})[id]||null}
 function readDaily63(stats,now=Date.now()){
@@ -336,7 +355,7 @@ function updateDaily63(prev,s,sum,now){
  if(s.mistake||sum.total<1)return {};
  const before=readDaily63(prev,now),subjects=[M,V].filter(sub=>before.subjects.includes(sub)||s.ids.some(id=>{const q=BY_ID.get(id);return q?.kind!=='essay'&&q?.subject===sub;}));
  const after={day:before.day,rounds:before.rounds+1,correct:before.correct+sum.score,subjects};
- return {daily63:after,dailyDays63:before.days+Number(!dailyComplete63(before)&&dailyComplete63(after))};
+ return {daily63:after,dailyDays63:before.days+Number(!dailyComplete63(before)&&dailyComplete63(after)),lastGraded631:now};
 }
 function homeData63(profile,stats,wallet,home){
  const shop=shopData(profile,stats,wallet),owned=new Set(shop.owned.map(p=>p.id));
@@ -352,7 +371,7 @@ function homeData63(profile,stats,wallet,home){
   {id:'decor',icon:'🏡',name:'Nhà sưu tầm',text:'Sở hữu 3 vật phẩm',done:owned.size>=3}
  ];
  return {name:String(profile?.name||'Bạn nhỏ').slice(0,100),avatar,decor,level,levels:HOME_LEVELS63,earned:shop.earned,balance:shop.balance,
-  owned:shop.owned,catalog:shop.catalog.map(p=>({...p,slot:slot63(p.id)})),daily,badges};
+  owned:shop.owned,catalog:shop.catalog.map(p=>({...p,slot:slot63(p.id)})),daily,badges,positions:Object.fromEntries(SLOTS63.map(slot=>[slot,position631(slot,home?.positions631?.[slot])])),pets:pets631(shop,stats,home)};
 }
 async function homeAction63(db,uid,body,res){
  const profile=db.collection('users').doc(uid),stats=db.collection('reviewStats56').doc(uid),wallet=db.collection('shopWallet58').doc(uid),home=db.collection(HOME63).doc(uid);
@@ -360,15 +379,47 @@ async function homeAction63(db,uid,body,res){
   const [p,s,w,h]=await Promise.all([profile.get(),stats.get(),wallet.get(),home.get()]);
   return p.exists?res.status(200).json(homeData63(p.data(),s.data(),w.data(),h.data())):fail(res,403,'Chưa có hồ sơ học sinh.');
  }
- if(!AVATARS63.includes(body.avatar)||!body.decor||typeof body.decor!=='object'||Array.isArray(body.decor)||Object.keys(body.decor).length!==SLOTS63.length||SLOTS63.some(slot=>!Object.hasOwn(body.decor,slot)||typeof body.decor[slot]!=='string'||body.decor[slot].length>40))return fail(res,400,'Thiết lập nhà chưa hợp lệ.');
+ if(body.action==='petCare')return petCare631(db,profile,stats,wallet,home,body,res);
+ const keys=body.decor&&typeof body.decor==='object'&&!Array.isArray(body.decor)?Object.keys(body.decor):[];
+ if(!AVATARS63.includes(body.avatar)||!LEGACY_SLOTS63.every(k=>keys.includes(k))||keys.some(k=>!SLOTS63.includes(k)||typeof body.decor[k]!=='string'||body.decor[k].length>40))return fail(res,400,'Thiết lập nhà chưa hợp lệ.');
+ if(body.positions!==undefined&&(!body.positions||typeof body.positions!=='object'||Array.isArray(body.positions)||Object.keys(body.positions).some(k=>!SLOTS63.includes(k)||!Array.isArray(body.positions[k])||body.positions[k].length!==2||!body.positions[k].every(v=>Number.isInteger(v)&&v>=0&&v<=100))))return fail(res,400,'Vị trí vật phẩm chưa hợp lệ.');
  const result=await db.runTransaction(async tx=>{
-  const [p,s,w]=await Promise.all([tx.get(profile),tx.get(stats),tx.get(wallet)]);
+  const [p,s,w,h]=await Promise.all([tx.get(profile),tx.get(stats),tx.get(wallet),tx.get(home)]);
   if(!p.exists)throw Error('shop_noprofile');
   const shop=shopData(p.data(),s.data(),w.data()),owned=new Set(shop.owned.map(x=>x.id));
-  const decor={};for(const slot of SLOTS63){const id=body.decor[slot];if(id&&(!owned.has(id)||slot63(id)!==slot))throw Error('home_item');decor[slot]=id;}
-  const save={avatar:body.avatar,decor};
-  tx.set(home,{...save,updatedAt:FieldValue.serverTimestamp()});
-  return homeData63(p.data(),s.data(),w.data(),save);
+  const prior=h.data()||{},decor={};for(const slot of SLOTS63){const id=Object.hasOwn(body.decor,slot)?body.decor[slot]:(prior.decor?.[slot]||'');if(id&&(!owned.has(id)||slot63(id)!==slot))throw Error('home_item');decor[slot]=id;}
+  const positions631=Object.fromEntries(SLOTS63.map(slot=>[slot,position631(slot,body.positions?.[slot]??prior.positions631?.[slot])]));
+  const save={avatar:body.avatar,decor,positions631};
+  tx.set(home,{...save,updatedAt:FieldValue.serverTimestamp()},{merge:true});
+  return homeData63(p.data(),s.data(),w.data(),{...prior,...save});
+ });
+ return res.status(200).json(result);
+}
+
+async function petCare631(db,profile,stats,wallet,home,body,res){
+ if(!['cat','dog','egg'].includes(body.source)||!['hatch','name','feed','play','accessory'].includes(body.op))return fail(res,400,'Thao tác thú cưng chưa hợp lệ.');
+ if(body.op==='hatch'&&!['cat','dog'].includes(body.kind))return fail(res,400,'Hãy chọn mèo hoặc cún.');
+ if(body.op==='name'&&(typeof body.name!=='string'||body.name.trim().length<1||body.name.trim().length>24||!/^([\p{L}\p{M}\p{N} -])+$/u.test(body.name.trim())))return fail(res,400,'Tên thú cưng từ 1–24 kí tự chữ, số, khoảng trắng hoặc gạch nối.');
+ if(body.op==='accessory'&&!['','ribbon','bell'].includes(body.item))return fail(res,400,'Phụ kiện chưa hợp lệ.');
+ const result=await db.runTransaction(async tx=>{
+  const [p,s,w,h]=await Promise.all([tx.get(profile),tx.get(stats),tx.get(wallet),tx.get(home)]);
+  if(!p.exists)throw Error('shop_noprofile');
+  const prior=h.data()||{},shop=shopData(p.data(),s.data(),w.data()),pets=pets631(shop,s.data(),prior),source=body.source,view=pets[source];
+  if(!view)throw Error('home_pet');
+  const raw={...(prior.pets631?.[source]||{})},now=Date.now(),day=vietnamDay(now);
+  if(body.op==='hatch'){
+   if(view.kind||!view.hatchReady||source!=='egg')throw Error('home_hatch');
+   raw.kind=body.kind;raw.name=body.kind==='cat'?'Mèo Mướp':'Cún Bông';
+  }else{
+   if(!view.kind)throw Error('home_hatch');
+   if(body.op==='name')raw.name=body.name.trim().replace(/ +/g,' ');
+   if(body.op==='feed'&&raw.fedDay!==day){raw.fedDay=day;raw.friendship=safeInt(raw.friendship)+1;}
+   if(body.op==='play'&&raw.playedDay!==day){raw.playedDay=day;raw.friendship=safeInt(raw.friendship)+1;}
+   if(body.op==='accessory'){if(body.item&&!shop.owned.some(x=>x.id===body.item))throw Error('home_item');raw.accessory=body.item;}
+  }
+  const pets631Data={...(prior.pets631||{}),[source]:raw};
+  tx.set(home,{pets631:pets631Data,updatedAt:FieldValue.serverTimestamp()},{merge:true});
+  return homeData63(p.data(),s.data(),w.data(),{...prior,pets631:pets631Data});
  });
  return res.status(200).json(result);
 }
@@ -395,7 +446,7 @@ async function handler(req,res){
   if(uid===ADMIN)return fail(res,403,'Hãy sử dụng tài khoản học sinh để lưu lượt ôn.');
   const profile=await db.collection('users').doc(uid).get();if(!profile.exists)return fail(res,403,'Chưa có hồ sơ học sinh.');
   const active=db.collection('reviewSessions56').doc(uid),stats=db.collection('reviewStats56').doc(uid);
-  if(['homeInfo','homeSave'].includes(body.action))return await homeAction63(db,uid,body,res);
+  if(['homeInfo','homeSave','petCare'].includes(body.action))return await homeAction63(db,uid,body,res);
   if(['shopInfo','shopBuy'].includes(body.action))return await shopStudent58(db,uid,body,res);
   if(['taskList','taskStart'].includes(body.action))return await taskStudentAction(db,uid,active,body,res);
   if(body.action==='stats'){const snap=await stats.get();return res.status(200).json(cleanStats(snap.data()));}
@@ -439,6 +490,6 @@ async function handler(req,res){
    tx.update(active,{done:true,result});return result;
   });
   return res.status(200).json(result);
- }catch(e){if(e.message==='home_item')return fail(res,400,'Vật phẩm chưa sở hữu hoặc không đúng vị trí.');if(e.message==='shop_funds')return fail(res,400,'Em chưa đủ sao để đổi vật phẩm này.');if(e.message==='shop_noprofile')return fail(res,403,'Chưa có hồ sơ học sinh.');const te=taskError(res,e);if(te)return te;if(['invalid','empty','expired','bank_changed'].includes(e.message))return fail(res,400,e.message==='expired'?'Lượt ôn đã hết hạn hoặc được thay thế.':e.message==='empty'?'Không có câu hỏi phù hợp.':'Dữ liệu câu trả lời không hợp lệ.');console.error('review56:',String(e.code||e.name||'unknown'));return fail(res,500,'Chưa lưu được kết quả. Hãy thử lại.');}
+ }catch(e){if(e.message==='home_pet')return fail(res,400,'Em chưa sở hữu thú cưng này.');if(e.message==='home_hatch')return fail(res,400,'Trứng chưa sẵn sàng hoặc đã nở.');if(e.message==='home_item')return fail(res,400,'Vật phẩm chưa sở hữu hoặc không đúng vị trí.');if(e.message==='shop_funds')return fail(res,400,'Em chưa đủ sao để đổi vật phẩm này.');if(e.message==='shop_noprofile')return fail(res,403,'Chưa có hồ sơ học sinh.');const te=taskError(res,e);if(te)return te;if(['invalid','empty','expired','bank_changed'].includes(e.message))return fail(res,400,e.message==='expired'?'Lượt ôn đã hết hạn hoặc được thay thế.':e.message==='empty'?'Không có câu hỏi phù hợp.':'Dữ liệu câu trả lời không hợp lệ.');console.error('review56:',String(e.code||e.name||'unknown'));return fail(res,500,'Chưa lưu được kết quả. Hãy thử lại.');}
 }
 module.exports=handler;
