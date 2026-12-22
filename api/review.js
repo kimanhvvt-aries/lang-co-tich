@@ -133,7 +133,16 @@ const SHOP58=[
  {id:'bookcase',name:'Tủ sách làng',cost:50,icon:'📚',description:'Tủ sách cho căn phòng.',slot:'bookcase'},
  {id:'egg',name:'Trứng bí mật',cost:30,icon:'🥚',description:'Hoàn thành một lượt ôn sau khi đổi để ấp trứng, chọn nhận một bạn mèo hoặc cún.',slot:'pet'},
  {id:'ribbon',name:'Nơ xinh',cost:10,icon:'🎀',description:'Phụ kiện cho thú cưng.',slot:'accessory'},
- {id:'bell',name:'Chuông vàng',cost:15,icon:'🔔',description:'Phụ kiện cho thú cưng.',slot:'accessory'}
+ {id:'bell',name:'Chuông vàng',cost:15,icon:'🔔',description:'Phụ kiện cho thú cưng.',slot:'accessory'},
+ {"id":"sunflower67","name":"Chậu hướng dương","cost":12,"icon":"🌻","description":"Những bông hoa vàng đung đưa nhẹ.","slot":"plant"},
+ {"id":"chime67","name":"Chuông gió tre","cost":18,"icon":"🎐","description":"Treo bên cửa sổ, khẽ đung đưa theo gió.","slot":"wall"},
+ {"id":"fishbowl67","name":"Bể cá vàng tí hon","cost":28,"icon":"🐠","description":"Bể cá nhỏ với bọt nước lấp lánh.","slot":"shelf"},
+ {"id":"lotusrug67","name":"Thảm hoa sen","cost":22,"icon":"🪷","description":"Thảm cói mềm họa tiết hoa sen.","slot":"carpet"},
+ {"id":"studydesk67","name":"Bàn học đèn đỏ","cost":35,"icon":"💡","description":"Chiếc bàn có đèn và sách mở.","slot":"desk"},
+ {"id":"starbed67","name":"Giường mơ sao","cost":42,"icon":"🛏️","description":"Chăn xanh thêu những ngôi sao nhỏ.","slot":"bed"},
+ {"id":"lotuscase67","name":"Tủ sách hoa sen","cost":48,"icon":"📚","description":"Tủ gỗ có cây xanh và nhiều sách.","slot":"bookcase"},
+ {"id":"pinwheel67","name":"Chong chóng cầu vồng","cost":15,"icon":"🌈","description":"Đồ chơi sắc màu, khẽ lắc lư.","slot":"shelf"},
+ {"id":"peach67","name":"Chậu hoa đào","cost":26,"icon":"🌸","description":"Hoa đào hồng đung đưa dịu dàng.","slot":"plant"}
 ];
 const shopItem=id=>SHOP58.find(x=>x.id===id);
 function shopData(profile,stats,wallet){
